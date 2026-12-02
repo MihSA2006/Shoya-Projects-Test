@@ -34,7 +34,7 @@ jobs:
         run: npx ts-node --transpile-only scripts/export-openapi.ts
       - name: Envoyer au portail
         run: |
-          curl -fsS -X POST "${{ vars.PORTAIL_URL }}/api/integrations/openapi?environment=production&commit=${{ github.sha }}" \
+          curl -fsS -X POST "${{ vars.PORTAIL_URL_OPENAPI }}/api/integrations/openapi?environment=production&commit=${{ github.sha }}" \
             -H "X-Project-Token: ${{ secrets.PORTAIL_TOKEN }}" \
             -H "Content-Type: application/json" \
             --data-binary @openapi.json

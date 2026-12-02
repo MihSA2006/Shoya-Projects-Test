@@ -91,11 +91,22 @@ export class ${pascal}ResponseDto {
   @ApiProperty({ example: '2026-12-01T12:00:00.000Z' })
   createdAt: string;
 }
+
+export class ${pascal}ErrorResponseDto {
+  @ApiProperty({ example: 404, description: 'Code HTTP de l\\'erreur' })
+  statusCode: number;
+
+  @ApiProperty({ example: '${pascal} #99 introuvable', description: 'Message détaillé de l\\'erreur' })
+  message: string;
+
+  @ApiProperty({ example: 'Not Found', description: 'Type d\\'erreur HTTP' })
+  error: string;
+}
 `;
 }
 
 function generateService(resource, pascal) {
-  return `import { Injectable, NotFoundException } from '@nestjs/common';
+  return `import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Create${pascal}Dto, Update${pascal}Dto } from './${resource}.dto';
 
 export interface ${pascal}Item {
@@ -135,6 +146,9 @@ export class ${pascal}Service {
   }
 
   create(dto: Create${pascal}Dto) {
+    if (this.items.some((i) => i.name.toLowerCase() === dto.name?.toLowerCase())) {
+      throw new ConflictException(\`Un élément ${resource} nommé "\${dto.name}" existe déjà\`);
+    }
     const now = new Date().toISOString();
     const item: ${pascal}Item = {
       id: this.nextId++,
@@ -179,22 +193,63 @@ export class ${pascal}Service {
 
 function generateController(resource, pascal) {
   const tag = pascal;
-  return `import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { Create${pascal}Dto, ${pascal}ResponseDto, Update${pascal}Dto } from './${resource}.dto';
+  return `import { Body, Controller, Delete, Get, Headers, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiBody,
+  ApiConflictResponse,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiInternalServerErrorResponse,
+  ApiNotFoundResponse,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import { Create${pascal}Dto, ${pascal}ErrorResponseDto, ${pascal}ResponseDto, Update${pascal}Dto } from './${resource}.dto';
 import { ${pascal}Service } from './${resource}.service';
 
 @ApiTags('${tag}')
+@ApiBearerAuth()
+@ApiHeader({ name: 'X-Tenant-Id', required: true, description: 'Identifiant du workspace / tenant', example: 'shoya-labs' })
+@ApiHeader({ name: 'X-Request-Id', required: false, description: 'Identifiant de corrélation pour le suivi des logs', example: 'req-9f8e7d6c' })
+@ApiUnauthorizedResponse({
+  description: 'Jeton Bearer manquant, expiré ou invalide (401)',
+  type: ${pascal}ErrorResponseDto,
+  schema: { example: { statusCode: 401, message: 'Token JWT manquant ou invalide', error: 'Unauthorized' } },
+})
+@ApiForbiddenResponse({
+  description: 'Droits insuffisants pour accéder à cette ressource (403)',
+  type: ${pascal}ErrorResponseDto,
+  schema: { example: { statusCode: 403, message: 'Accès refusé pour ce rôle', error: 'Forbidden' } },
+})
+@ApiInternalServerErrorResponse({
+  description: 'Erreur interne inattendue du serveur (500)',
+  type: ${pascal}ErrorResponseDto,
+  schema: { example: { statusCode: 500, message: 'Erreur interne du serveur', error: 'Internal Server Error' } },
+})
 @Controller('${resource}')
 export class ${pascal}Controller {
   constructor(private readonly service: ${pascal}Service) {}
 
   @Get()
-  @ApiOperation({ summary: 'Lister les ${resource}' })
+  @ApiOperation({ summary: 'Lister les ${resource}', description: 'Retourne la liste paginée des ${resource} avec filtrage par statut.' })
   @ApiQuery({ name: 'status', required: false, description: 'Filtrer par statut (active, draft, archived)' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Nombre maximum de résultats' })
   @ApiResponse({ status: 200, description: 'Liste retournée avec succès', type: [${pascal}ResponseDto] })
-  findAll(@Query('status') status?: string, @Query('limit') limit?: string) {
+  @ApiBadRequestResponse({
+    description: 'Paramètres de requête invalides (400)',
+    schema: { example: { statusCode: 400, message: 'Le paramètre limit doit être un entier positif', error: 'Bad Request' } },
+  })
+  findAll(
+    @Headers('x-tenant-id') _tenantId?: string,
+    @Query('status') status?: string,
+    @Query('limit') limit?: string,
+  ) {
     return this.service.findAll(status, limit ? Number(limit) : 20);
   }
 
@@ -202,16 +257,31 @@ export class ${pascal}Controller {
   @ApiOperation({ summary: 'Récupérer un élément ${resource} par ID' })
   @ApiParam({ name: 'id', type: Number, description: 'Identifiant unique' })
   @ApiResponse({ status: 200, description: 'Élément trouvé', type: ${pascal}ResponseDto })
-  @ApiResponse({ status: 404, description: 'Élément introuvable' })
+  @ApiBadRequestResponse({
+    description: 'Identifiant invalide (400)',
+    schema: { example: { statusCode: 400, message: 'Validation failed (numeric string is expected)', error: 'Bad Request' } },
+  })
+  @ApiNotFoundResponse({
+    description: 'Élément ${resource} introuvable (404)',
+    schema: { example: { statusCode: 404, message: '${pascal} #99 introuvable', error: 'Not Found' } },
+  })
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.service.findOne(id);
   }
 
   @Post()
   @ApiOperation({ summary: 'Créer un nouvel élément ${resource}' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false, description: 'Clé d\\'idempotence pour éviter les doublons', example: 'idem-123456' })
   @ApiBody({ type: Create${pascal}Dto })
   @ApiResponse({ status: 201, description: 'Élément créé avec succès', type: ${pascal}ResponseDto })
-  @ApiResponse({ status: 400, description: 'Données invalides' })
+  @ApiBadRequestResponse({
+    description: 'Données du corps de requête invalides (400)',
+    schema: { example: { statusCode: 400, message: 'Le champ name est obligatoire', error: 'Bad Request' } },
+  })
+  @ApiConflictResponse({
+    description: 'Conflit : un élément avec ce nom existe déjà (409)',
+    schema: { example: { statusCode: 409, message: 'Un élément ${resource} existe déjà', error: 'Conflict' } },
+  })
   create(@Body() dto: Create${pascal}Dto) {
     return this.service.create(dto);
   }
@@ -221,7 +291,14 @@ export class ${pascal}Controller {
   @ApiParam({ name: 'id', type: Number, description: 'Identifiant unique' })
   @ApiBody({ type: Create${pascal}Dto })
   @ApiResponse({ status: 200, description: 'Élément remplacé', type: ${pascal}ResponseDto })
-  @ApiResponse({ status: 404, description: 'Élément introuvable' })
+  @ApiBadRequestResponse({
+    description: 'Données invalides (400)',
+    schema: { example: { statusCode: 400, message: 'Données de remplacement invalides', error: 'Bad Request' } },
+  })
+  @ApiNotFoundResponse({
+    description: 'Élément ${resource} introuvable (404)',
+    schema: { example: { statusCode: 404, message: '${pascal} #99 introuvable', error: 'Not Found' } },
+  })
   replace(@Param('id', ParseIntPipe) id: number, @Body() dto: Create${pascal}Dto) {
     return this.service.replace(id, dto);
   }
@@ -231,7 +308,14 @@ export class ${pascal}Controller {
   @ApiParam({ name: 'id', type: Number, description: 'Identifiant unique' })
   @ApiBody({ type: Update${pascal}Dto })
   @ApiResponse({ status: 200, description: 'Élément mis à jour', type: ${pascal}ResponseDto })
-  @ApiResponse({ status: 404, description: 'Élément introuvable' })
+  @ApiBadRequestResponse({
+    description: 'Données invalides (400)',
+    schema: { example: { statusCode: 400, message: 'Statut non autorisé', error: 'Bad Request' } },
+  })
+  @ApiNotFoundResponse({
+    description: 'Élément ${resource} introuvable (404)',
+    schema: { example: { statusCode: 404, message: '${pascal} #99 introuvable', error: 'Not Found' } },
+  })
   updatePartial(@Param('id', ParseIntPipe) id: number, @Body() dto: Update${pascal}Dto) {
     return this.service.updatePartial(id, dto);
   }
@@ -240,7 +324,10 @@ export class ${pascal}Controller {
   @ApiOperation({ summary: 'Supprimer un élément ${resource}' })
   @ApiParam({ name: 'id', type: Number, description: 'Identifiant unique' })
   @ApiResponse({ status: 200, description: 'Élément supprimé', schema: { example: { deleted: true, id: 1 } } })
-  @ApiResponse({ status: 404, description: 'Élément introuvable' })
+  @ApiNotFoundResponse({
+    description: 'Élément ${resource} introuvable (404)',
+    schema: { example: { statusCode: 404, message: '${pascal} #99 introuvable', error: 'Not Found' } },
+  })
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.service.remove(id);
   }

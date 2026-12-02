@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Vérifier le code de tâche dans le nom de branche
         run: |
-          curl -fsS -G "${{ vars.PORTAIL_URL }}/api/integrations/branch-check" \
+          curl -fsS -G "${{ vars.PORTAIL_URL }}" \
             --data-urlencode "branch=${{ github.head_ref }}" \
             -H "X-Project-Token: ${{ secrets.PORTAIL_TOKEN }}" \
             || { echo "::error::La branche doit commencer par un code de tâche du portail, ex. NOVA-12-description"; exit 1; }

@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Vérifier le code de tâche dans le nom de branche
         run: |
-          curl -fsS -G "${{ vars.PORTAIL_URL }}" \
+          curl -fsS -G "${{ vars.PORTAIL_URL }}/api/integrations/branch-check" \
             --data-urlencode "branch=${{ github.head_ref }}" \
             -H "X-Project-Token: ${{ secrets.PORTAIL_TOKEN }}" \
             || { echo "::error::La branche doit commencer par un code de tâche du portail, ex. NOVA-12-description"; exit 1; }
@@ -34,7 +34,7 @@ jobs:
         run: npx ts-node --transpile-only scripts/export-openapi.ts
       - name: Envoyer au portail
         run: |
-          curl -fsS -X POST "${{ vars.PORTAIL_URL_OPENAPI }}" \
+          curl -fsS -X POST "${{ vars.PORTAIL_URL }}/api/integrations/openapi?environment=production&commit=${{ github.sha }}" \
             -H "X-Project-Token: ${{ secrets.PORTAIL_TOKEN }}" \
             -H "Content-Type: application/json" \
             --data-binary @openapi.json

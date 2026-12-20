@@ -1,6 +1,7 @@
 # À copier dans chaque dépôt de projet : .github/workflows/portail-dev.yml
 # Secret requis dans le dépôt : PORTAIL_TOKEN (Administration > Projets et GitHub > Brancher GitHub)
 # Variable requise : PORTAIL_URL (ex. https://dev.shoya.mg)
+# Variable optionnelle : PORTAIL_ENVIRONMENT (staging ou production, production par défaut)
 name: Portail Dev Shoya
 
 on:
@@ -34,7 +35,7 @@ jobs:
         run: npx ts-node --transpile-only scripts/export-openapi.ts
       - name: Envoyer au portail
         run: |
-          curl -fsS -X POST "${{ vars.PORTAIL_URL }}/api/integrations/openapi?environment=production&commit=${{ github.sha }}" \
+          curl --silent --show-error --fail-with-body -X POST "${{ vars.PORTAIL_URL }}/api/integrations/openapi?environment=${{ vars.PORTAIL_ENVIRONMENT || 'production' }}&commit=${{ github.sha }}" \
             -H "X-Project-Token: ${{ secrets.PORTAIL_TOKEN }}" \
             -H "Content-Type: application/json" \
             --data-binary @openapi.json
